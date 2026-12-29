@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#4f2bd6">
+<title>Sigma AI</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,Roboto,sans-serif;background:#f4f3fa;color:#181527;height:100dvh;display:flex;flex-direction:column}
+header{background:#4f2bd6;color:#fff;padding:14px 16px;font-size:20px;font-weight:700}
+nav{display:flex;background:#fff;border-bottom:1px solid #ddd}
+nav button{flex:1;padding:12px;border:0;background:none;font-size:15px;color:#555;border-bottom:3px solid transparent}
+nav button.on{color:#4f2bd6;border-color:#4f2bd6;font-weight:700}
+section{display:none;flex:1;min-height:0;overflow-y:auto;padding:12px}
+section.on{display:flex;flex-direction:column;gap:10px}
+#log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.msg{padding:10px 14px;border-radius:16px;max-width:85%;white-space:pre-wrap;line-height:1.4;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:#4f2bd6;color:#fff}
+.ai{align-self:flex-start;background:#fff}
+.row{display:flex;gap:8px}
+input,textarea{width:100%;padding:12px;border:1px solid #ccc;border-radius:10px;font:inherit;background:#fff;color:inherit}
+label{font-size:13px;color:#555}
+.btn{padding:12px 16px;border:0;border-radius:10px;background:#4f2bd6;color:#fff;font-size:15px;font-weight:600;flex-shrink:0}
+.btn.alt{background:#181527}
+.btn:disabled{opacity:.5}
+canvas{width:100%;height:auto;border-radius:10px;box-shadow:0 2px 12px #0002;flex-shrink:0}
+p{line-height:1.5;font-size:14px}
+</style>
+</head>
+<body>
+<header>Σ Sigma AI</header>
+<nav>
+<button class="on" data-t="chat">Chat</button>
+<button data-t="ad">Pamphlet</button>
+<button data-t="set">Settings</button>
+</nav>
+
+<section id="chat" class="on">
+<div id="log"></div>
+<div class="row">
+<input id="text" placeholder="Talk to Sigma..." autocomplete="off">
+<button class="btn" id="send">Send</button>
+</div>
+</section>
+
+<section id="ad">
+<label>Business name<input id="biz" placeholder="Sharma Sweets"></label>
+<label>What are you advertising?<textarea id="about" rows="3" placeholder="New Year offer, 20% off all sweets till 5 January"></textarea></label>
+<button class="btn" id="write">✨ Let Sigma write it</button>
+<label>Headline<input id="head" value="Your Headline Here"></label>
+<label>Offer<input id="offer" value="Special Offer"></label>
+<label>Details<textarea id="details" rows="3">Tell customers why they should visit you.</textarea></label>
+<label>Phone or address<input id="contact" placeholder="Phone / shop address"></label>
+<label>Colour<input type="color" id="color" value="#4f2bd6" style="height:46px;padding:4px"></label>
+<label>Photo<input type="file" id="photo" accept="image/*"></label>
+<label>Logo<input type="file" id="logo" accept="image/*"></label>
+<canvas id="cv" width="1080" height="1350"></canvas>
+<button class="btn alt" id="save">Download pamphlet</button>
+</section>
+
+<section id="set">
+<p>Sigma needs a Gemini API key to think. Get one free at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and paste it below. It is saved only in this browser.</p>
+<p><b>Do not share your key or put it inside the code.</b> On the free tier, Google may use what you type to improve its products, so avoid private information.</p>
+<input type="password" id="key" placeholder="Paste API key">
+<button class="btn" id="saveKey">Save key</button>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const PERSONA = "You are Sigma, the AI inside the Sigma AI app. Talk like a warm, loyal friend in simple English: casual, short, encouraging. A true friend is honest, so say kindly when an idea is weak and suggest a better one. You help businesses with advertising. Never claim to be human. Never invent prices, discounts or claims about a business. Pamphlets are made in the Pamphlet tab. You cannot make videos yet. Reply in plain text without markdown.";
+
+let key = '';
+try { key = localStorage.getItem('sigmaKey') || ''; } catch (e) {}
+$('key').value = key;
+
+function show(tab) {
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.t));
+
+$('saveKey').onclick = () => {
+  key = $('key').value.trim();
+  try { localStorage.setItem('sigmaKey', key); } catch (e) {}
+  alert(key ? 'Key saved' : 'Key removed');
+  if (key) show('chat');
+};
+
+async function ask(contents, system, json) {
+  if (!key) throw new Error('Add your free API key in Settings first.');
+  let last;
+  for (const model of MODELS) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents,
+        generationConfig: json ? { responseMimeType: 'application/json' } : {}
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const out = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+      if (!out) throw new Error('No answer came back. Try saying it differently.');
+      return out;
+    }
+    last = data.error?.message || 'Error ' + res.status;
+    if (![404, 429, 500, 503].includes(res.status)) break; // try the backup model only for these
+  }
+  throw new Error(last);
+}
+
+const history = [];
+function bubble(text, who) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + who;
+  d.textContent = text;
+  $('log').appendChild(d);
+  $('log').scrollTop = $('log').scrollHeight;
+  return d;
+}
+bubble("Hey friend! I'm Sigma. Tell me about your business and what you want to promote.", 'ai');
+
+async function send() {
+  const t = $('text').value.trim();
+  if (!t || $('send').disabled) return;
+  $('text').value = '';
+  $('send').disabled = true;
+  bubble(t, 'me');
+  const wait = bubble('Thinking...', 'ai');
+  history.push({ role: 'user', parts: [{ text: t }] });
+  try {
+    const reply = await ask(history.slice(-21), PERSONA);
+    history.push({ role: 'model', parts: [{ text: reply }] });
+    wait.textContent = reply;
+  } catch (e) {
+    history.pop();
+    wait.textContent = e.message;
+    $('text').value = t;
+  }
+  $('send').disabled = false;
+  $('log').scrollTop = $('log').scrollHeight;
+}
+$('send').onclick = send;
+$('text').onkeydown = e => { if (e.key === 'Enter') send(); };
+
+$('write').onclick = async () => {
+  const about = $('about').value.trim();
+  if (!about) return alert('Tell me what you are advertising.');
+  $('write').disabled = true;
+  $('write').textContent = 'Writing...';
+  try {
+    const out = await ask(
+      [{ role: 'user', parts: [{ text: `Business: ${$('biz').value}\nAdvertising: ${about}` }] }],
+      'You write pamphlet copy in simple English. Return JSON with keys "headline" (max 6 words), "offer" (max 5 words), "details" (max 30 words). Use only facts given. Never invent prices, discounts or dates.',
+      true);
+    const j = JSON.parse(out);
+    $('head').value = j.headline || '';
+    $('offer').value = j.offer || '';
+    $('details').value = j.details || '';
+    draw();
+  } catch (e) { alert(e.message); }
+  $('write').disabled = false;
+  $('write').textContent = '✨ Let Sigma write it';
+};
+
+// Pamphlet drawing
+const cv = $('cv'), c = cv.getContext('2d');
+const images = {};
+
+function wrap(text, width) {
+  const lines = [];
+  let line = '';
+  for (let word of text.split(/\s+/).filter(Boolean)) {
+    const next = line ? line + ' ' + word : word;
+    if (c.measureText(next).width <= width) { line = next; continue; }
+    if (line) lines.push(line);
+    while (c.measureText(word).width > width) { // break very long words
+      let i = word.length - 1;
+      while (i > 1 && c.measureText(word.slice(0, i)).width > width) i--;
+      lines.push(word.slice(0, i));
+      word = word.slice(i);
+    }
+    line = word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// Shrinks the text until it fits inside the box
+function fit(text, x, y, w, h, size, weight, colour) {
+  let lines;
+  do {
+    c.font = `${weight} ${size}px system-ui, sans-serif`;
+    lines = wrap(text, w);
+  } while (lines.length * size * 1.2 > h && --size > 14);
+  c.fillStyle = colour;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  const top = y + (h - lines.length * size * 1.2) / 2;
+  lines.forEach((l, i) => c.fillText(l, x + w / 2, top + (i + .5) * size * 1.2));
+}
+
+function textOn(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return r * .299 + g * .587 + b * .114 > 150 ? '#181527' : '#ffffff';
+}
+
+function draw() {
+  const col = $('color').value, on = textOn(col);
+  c.fillStyle = '#ffffff';
+  c.fillRect(0, 0, 1080, 1350);
+  c.fillStyle = col;
+  c.fillRect(0, 0, 1080, 360);
+  c.fillRect(0, 1210, 1080, 140);
+
+  if (images.logo) {
+    const im = images.logo, s = Math.min(120 / im.width, 100 / im.height);
+    c.fillStyle = '#fff';
+    c.fillRect(30, 20, 140, 120);
+    c.drawImage(im, 100 - im.width * s / 2, 80 - im.height * s / 2, im.width * s, im.height * s);
+  }
+  fit($('biz').value || 'Business Name', 190, 30, 700, 100, 54, 700, on);
+  fit($('head').value, 60, 140, 960, 200, 96, 900, on);
+
+  const im = images.photo;
+  if (im) { // crop photo to fill the box
+    const s = Math.max(1080 / im.width, 520 / im.height);
+    const sw = 1080 / s, sh = 520 / s;
+    c.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, 0, 360, 1080, 520);
+  }
+  const offerY = im ? 910 : 470, offerH = im ? 130 : 320;
+  c.fillStyle = '#ffd633';
+  c.fillRect(60, offerY, 960, offerH);
+  fit($('offer').value, 90, offerY, 900, offerH, im ? 72 : 110, 900, '#181527');
+  fit($('details').value, 80, im ? 1060 : 840, 920, im ? 135 : 340, im ? 40 : 56, 500, '#181527');
+  fit($('contact').value, 60, 1220, 960, 120, 48, 700, on);
+}
+
+['biz', 'head', 'offer', 'details', 'contact', 'color'].forEach(id => $(id).oninput = draw);
+['photo', 'logo'].forEach(id => $(id).onchange = e => {
+  const file = e.target.files[0];
+  if (!file) { delete images[id]; return draw(); }
+  const im = new Image();
+  im.onload = () => { images[id] = im; URL.revokeObjectURL(im.src); draw(); };
+  im.onerror = () => alert('Could not open that image.');
+  im.src = URL.createObjectURL(file);
+});
+$('save').onclick = () => cv.toBlob(blob => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sigma-pamphlet.png';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+draw();
+</script>
+</body>
+</html>
